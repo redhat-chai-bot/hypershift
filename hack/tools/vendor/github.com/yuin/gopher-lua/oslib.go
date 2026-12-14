@@ -1,6 +1,7 @@
 package lua
 
 import (
+	"io/ioutil"
 	"os"
 	"strings"
 	"time"
@@ -222,7 +223,7 @@ func osTime(L *LState) int {
 }
 
 func osTmpname(L *LState) int {
-	file, err := os.CreateTemp("", "")
+	file, err := ioutil.TempFile("", "")
 	if err != nil {
 		L.RaiseError("unable to generate a unique filename")
 	}

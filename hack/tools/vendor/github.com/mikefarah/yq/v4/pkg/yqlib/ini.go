@@ -1,24 +1,18 @@
 package yqlib
 
 type INIPreferences struct {
-	ColorsEnabled           bool
-	PreserveSurroundedQuote bool
-	KeyValueDelimiters      string
+	ColorsEnabled bool
 }
 
 func NewDefaultINIPreferences() INIPreferences {
 	return INIPreferences{
-		ColorsEnabled:           false,
-		PreserveSurroundedQuote: false,
-		KeyValueDelimiters:      "=:",
+		ColorsEnabled: false,
 	}
 }
 
 func (p *INIPreferences) Copy() INIPreferences {
 	return INIPreferences{
-		ColorsEnabled:           p.ColorsEnabled,
-		PreserveSurroundedQuote: p.PreserveSurroundedQuote,
-		KeyValueDelimiters:      p.KeyValueDelimiters,
+		ColorsEnabled: p.ColorsEnabled,
 	}
 }
 
