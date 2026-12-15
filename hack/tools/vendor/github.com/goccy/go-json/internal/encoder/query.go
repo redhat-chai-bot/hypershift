@@ -7,25 +7,23 @@ import (
 )
 
 var (
-	Marshal   func(any) ([]byte, error)
-	Unmarshal func([]byte, any) error
+	Marshal   func(interface{}) ([]byte, error)
+	Unmarshal func([]byte, interface{}) error
 )
 
 type FieldQuery struct {
 	Name   string
 	Fields []*FieldQuery
-	// hash is the Hash of a query which Build made, and of the queries in it, decided there: a query is shared by
-	// goroutines, which only read it.
-	hash string
+	hash   string
 }
 
-// Hash returns the key of the opcodes filtered by the query.
 func (q *FieldQuery) Hash() string {
 	if q.hash != "" {
 		return q.hash
 	}
 	b, _ := Marshal(q)
-	return string(b)
+	q.hash = string(b)
+	return q.hash
 }
 
 func (q *FieldQuery) MarshalJSON() ([]byte, error) {
@@ -49,45 +47,32 @@ func (q *FieldQuery) QueryString() (FieldQueryString, error) {
 type FieldQueryString string
 
 func (s FieldQueryString) Build() (*FieldQuery, error) {
-	var query any
+	var query interface{}
 	if err := Unmarshal([]byte(s), &query); err != nil {
 		return nil, err
 	}
 	return s.build(reflect.ValueOf(query))
 }
 
-// build builds the query of v and decides its hash, as of every query in it, which the encodings of the fields
-// they filter are given ( see Hash ).
 func (s FieldQueryString) build(v reflect.Value) (*FieldQuery, error) {
-	var q *FieldQuery
-	var err error
 	switch v.Type().Kind() {
 	case reflect.String:
-		q, err = s.buildString(v)
+		return s.buildString(v)
 	case reflect.Map:
-		q, err = s.buildMap(v)
+		return s.buildMap(v)
 	case reflect.Slice:
-		q, err = s.buildSlice(v)
+		return s.buildSlice(v)
 	case reflect.Interface:
 		return s.build(reflect.ValueOf(v.Interface()))
-	default:
-		return nil, fmt.Errorf("failed to build field query")
 	}
-	if err != nil {
-		return nil, err
-	}
-	q.hash = q.Hash()
-	return q, nil
+	return nil, fmt.Errorf("failed to build field query")
 }
 
 func (s FieldQueryString) buildString(v reflect.Value) (*FieldQuery, error) {
 	b := []byte(v.String())
-	if len(b) == 0 {
-		return nil, fmt.Errorf("failed to build field query: empty field name")
-	}
 	switch b[0] {
 	case '[', '{':
-		var query any
+		var query interface{}
 		if err := Unmarshal(b, &query); err != nil {
 			return nil, err
 		}

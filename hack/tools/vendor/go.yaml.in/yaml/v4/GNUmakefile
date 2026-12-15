@@ -1,35 +1,20 @@
-# Copyright 2025 The go-yaml Project Contributors
-# SPDX-License-Identifier: Apache-2.0
-
 # Auto-install https://github.com/makeplus/makes at specific commit:
 MAKES := .cache/makes
 MAKES-LOCAL := .cache/local
-MAKES-COMMIT ?= a5085e7f78210be125307728e8cd5665f383c9ad
+MAKES-COMMIT ?= 654f7c57ca30a2b08cb4aab8bb0c0d509510ad81
 $(shell [ -d $(MAKES) ] || ( \
   git clone -q https://github.com/makeplus/makes $(MAKES) && \
   git -C $(MAKES) reset -q --hard $(MAKES-COMMIT)))
 ifneq ($(shell git -C $(MAKES) rev-parse HEAD), \
        $(shell git -C $(MAKES) rev-parse $(MAKES-COMMIT)))
-$(error $(MAKES) is not at the correct commit: $(MAKES-COMMIT). \
-	Remove $(MAKES) and try again.)
+$(error $(MAKES) is not at the correct commit: $(MAKES-COMMIT))
 endif
-
 include $(MAKES)/init.mk
-include $(MAKES)/shellcheck.mk
-include $(MAKES)/perl.mk
-include $(MAKES)/uv.mk
+include $(MAKES)/clean.mk
 
-YAMLLINT-VERSION ?= 1.38.0
-export UV_CACHE_DIR := $(LOCAL-CACHE)/uv
-export UV_PYTHON_INSTALL_DIR := $(LOCAL-ROOT)/uv-python
-export UV_TOOL_DIR := $(LOCAL-ROOT)/uv-tools
-export UV_TOOL_BIN_DIR := $(LOCAL-BIN)
-
-# Auto-install go unless GO_YAML_PATH is set:
-ifdef GO_YAML_PATH
-override export PATH := $(GO_YAML_PATH):$(PATH)
-else
-GO-VERSION ?= 1.27.2
+# Only auto-install go if no go exists or GO-VERSION specified:
+ifeq (,$(shell command -v go))
+GO-VERSION ?= 1.24.0
 endif
 GO-VERSION-NEEDED := $(GO-VERSION)
 
@@ -40,35 +25,22 @@ YTS-DIR := yts/testdata/$(YTS-TAG)
 
 CLI-BINARY := go-yaml
 
-# README recording tools are installed only when explicitly requested.
-YAMLCAST-COMMIT := 0dfec58fc184e97b21239d0b54dc222bd8311cf1
-YAMLCAST-YS-VERSION := 0.2.32
-YAMLCAST-URL := https://codeload.github.com/ingydotnet/yamlcast
-
-# Pager for viewing documentation:
-PAGER ?= less -FRX
+MAKES-NO-CLEAN := true
+MAKES-CLEAN := $(CLI-BINARY)
+MAKES-REALCLEAN := $(dir $(YTS-DIR))
 
 # Setup and include go.mk and shell.mk:
-
-# We need to limit `find` to avoid dirs like `.cache/` and any git worktrees,
-# as this makes `make` operations very slow:
-REPO-DIRS := $(shell find * -maxdepth 0 -type d ! -name repos \
-	       ! -exec test -f {}/.git \; -print)
-GO-FILES := $(wildcard *.go) $(shell find $(REPO-DIRS) -name '*.go')
-
+GO-FILES := $(shell find -not \( -path ./.cache -prune \) -name '*.go' | sort)
+GO-CMDS-SKIP := test fmt vet
 ifndef GO-VERSION-NEEDED
 GO-NO-DEP-GO := true
 endif
+GO-CMDS-RULES := true
 
 include $(MAKES)/go.mk
 
-YAMLCAST-ROOT := $(LOCAL-ROOT)/yamlcast-$(YAMLCAST-COMMIT)
-YAMLCAST := $(YAMLCAST-ROOT)/bin/yamlcast
-YAMLCAST-ARCHIVE := $(LOCAL-CACHE)/yamlcast-$(YAMLCAST-COMMIT).tar.gz
-YAMLCAST-READY := $(YAMLCAST-ROOT)/.cache/ready-$(YAMLCAST-YS-VERSION)
-
 # Set this from the `make` command to override:
-GOLANGCI-LINT-VERSION ?= v2.14.0
+GOLANGCI-LINT-VERSION ?= v2.6.0
 GOLANGCI-LINT-INSTALLER := \
   https://github.com/golangci/golangci-lint/raw/main/install.sh
 GOLANGCI-LINT := $(LOCAL-BIN)/golangci-lint
@@ -86,166 +58,44 @@ SHELL-NAME := makes go-yaml
 include $(MAKES)/clean.mk
 include $(MAKES)/shell.mk
 
-MAKES-CLEAN := $(CLI-BINARY) $(GOLANGCI-LINT) *.so
-MAKES-REALCLEAN := $(dir $(YTS-DIR))
-
-SHELL-SCRIPTS = \
-  util/common.bash \
-  cmd/go-yaml/demo/demo-plugins.sh \
-  $(shell grep -rl '^.!/usr/bin/env bash' util | \
-          grep -v '\.sw')
-
-COVER-TESTS := \
- . \
- ./cmd/... \
- ./internal/... \
-
-# v=1 for verbose
-MAKE := $(MAKE) --no-print-directory
+MAKES-CLEAN += $(dir $(YTS-DIR)) $(GOLANGCI-LINT)
 
 v ?=
-cover ?=
-fuzz ?=
-time ?= 60s
-opts ?=
+count ?= 1
 
-TEST-OPTS := \
-$(if $v, -v)\
-$(if $(cover), --cover)\
-$(if $(fuzz), --fuzz=FuzzEncodeFromJSON --fuzztime=$(time))\
-$(if $(opts), $(opts))\
 
 # Test rules:
-test: test-main test-internal test-cmd test-cli-build test-limit test-v3-hooks \
-  test-yts-all test-shell
-	@echo 'ALL TESTS PASS'
+test: $(GO-DEPS)
+	go test$(if $v, -v) -vet=off .
 
-check:
-	$(MAKE) fmt
-	$(MAKE) tidy
-	$(MAKE) lint
-	$(MAKE) lint-yaml
-	$(MAKE) test
+test-data: $(YTS-DIR)
 
-test-main: $(GO-DEPS)
-	go test .$(TEST-OPTS)
-	@echo 'ALL MAIN FILES PASS'
-
-test-cmd: $(GO-DEPS)
-	go test ./cmd/...$(TEST-OPTS)
-	@echo 'ALL CMD FILES PASS'
-
-test-internal: $(GO-DEPS)
-	go test ./internal/...$(TEST-OPTS)
-	@echo 'ALL INTERNAL FILES PASS'
-
-test-cover: $(GO-DEPS)
-	go test . $(COVER-TESTS) -vet=off --cover$(TEST-OPTS)
+test-all: test test-yts-all
 
 test-yts: $(GO-DEPS) $(YTS-DIR)
-	go test ./yts$(TEST-OPTS)
+	go test$(if $v, -v) ./yts -count=$(count)
 
 test-yts-all: $(GO-DEPS) $(YTS-DIR)
 	@echo 'Testing yaml-test-suite'
-	util/yaml-test-suite all
+	@RUNALL=1 bash -c "$$yts_pass_fail"
 
 test-yts-fail: $(GO-DEPS) $(YTS-DIR)
 	@echo 'Testing yaml-test-suite failures'
-	util/yaml-test-suite fail
-
-test-shell: $(SHELLCHECK)
-	shellcheck $(SHELL-SCRIPTS)
-	@echo 'ALL SHELL FILES PASS'
-
-test-count: $(GO-DEPS)
-	util/test-count
-
-yts-dir: $(YTS-DIR)
-
-get-test-data: $(YTS-DIR)
+	@RUNFAILING=1 bash -c "$$yts_pass_fail"
 
 # Install golangci-lint for GitHub Actions:
 golangci-lint-install: $(GOLANGCI-LINT)
 
-# Keep related checkouts and their fixtures outside core checks.
-GO-PACKAGES := . ./cmd/... ./internal/... ./plugin/... ./yts/... ./example/... \
-  ./util/build-cli/...
-export GOLANGCI_LINT_CACHE := $(CURDIR)/.cache/golangci-lint
-
 fmt: $(GOLANGCI-LINT-VERSIONED)
-	$< fmt $(GO-FILES)
+	$< fmt ./...
 
 lint: $(GOLANGCI-LINT-VERSIONED)
-	$< run $(GO-PACKAGES)
+	$< run ./...
 
-lint-yaml: $(UV)
-	$(UV) tool run --from yamllint==$(YAMLLINT-VERSION) yamllint .
-
-tidy: $(GO-DEPS)
-	go mod tidy
-
-# Pass configuration paths as environment values, not shell source.
-export GO_YAML_BUILD_CONFIG = $(CONFIG)
-export GO_YAML_BUILD_PLUGIN = $(PLUGIN)
-export GO_YAML_BUILD_PLUGIN_PACKAGE = $(PLUGIN-PACKAGE)
-export GO_YAML_BUILD_GO = $(GO)
-export GO_YAML_BUILD_PERL = $(PERL)
-REFERENCE-PARSER-LOCAL ?= 0
-export GO_YAML_REFERENCE_PARSER_LOCAL = $(REFERENCE-PARSER-LOCAL)
-
-cli: $(GO)
-ifneq ($(strip $(CONFIG)$(PLUGIN)$(PLUGIN-PACKAGE)),)
-cli: $(PERL)
-	go run ./util/build-cli
-else
-	go build -o $(CLI-BINARY) ./cmd/go-yaml
-endif
+cli: $(CLI-BINARY)
 
 $(CLI-BINARY): $(GO)
 	go build -o $@ ./cmd/$@
-
-# Render the README image with the current CLI and demo sources.
-# Chrome's Unix socket path is too long under the project-local TMPDIR.
-update: cli yamlcast
-	@TMPDIR=/tmp YAMLCAST_ROOT=$(YAMLCAST-ROOT) \
-	PATH=$(YAMLCAST-ROOT)/.cache/local/bin:$(PATH) \
-	  $(YAMLCAST) docs/demo/cli.yaml
-
-yamlcast: $(YAMLCAST-READY)
-
-$(YAMLCAST-READY): $(YAMLCAST)
-	$(MAKE) -C $(YAMLCAST-ROOT) \
-	  YAMLSCRIPT-VERSION=$(YAMLCAST-YS-VERSION) shell CMD=true
-	touch $@
-
-$(YAMLCAST): $(YAMLCAST-ARCHIVE)
-	mkdir -p $(YAMLCAST-ROOT)/.cache
-	tar -xzf $< -C $(YAMLCAST-ROOT) --strip-components=1
-	ln -sfn $(MAKES) $(YAMLCAST-ROOT)/.cache/makes
-	touch $@
-
-$(YAMLCAST-ARCHIVE):
-	curl+ $(YAMLCAST-URL)/tar.gz/$(YAMLCAST-COMMIT) > $@.tmp
-	mv $@.tmp $@
-
-run-examples: $(GO)
-	@for dir in example/*/; do \
-	  if test -f "$${dir}go.mod"; then \
-	    (set -x; go -C "$$dir" run .) || \
-	    { echo "$$dir failed"; break; }; \
-	  else \
-	    (set -x; go run "$${dir}main.go") || \
-	    { echo "$$dir failed"; break; }; \
-	  fi; \
-	done
-
-# CLI documentation (go doc) - view in terminal:
-doc: $(GO-DEPS)
-	@go doc -all . | $(PAGER)
-
-# HTTP documentation server - opens browser:
-doc-http: $(GO-DEPS)
-	go doc -http -all
 
 # Setup rules:
 $(YTS-DIR):
@@ -263,35 +113,24 @@ $(GOLANGCI-LINT-VERSIONED): $(GO-DEPS)
 $(GOLANGCI-LINT): $(GOLANGCI-LINT-VERSIONED)
 	cp $< $@
 
-# Optional plugin dependencies stay outside the core module.
-PLUGIN-WORK = $(CURDIR)/.cache/plugin-work/go.work
-
-prepare-reference-parser: $(PERL) $(GO-DEPS)
-	GO_YAML_BUILD_REFERENCE_PARSER=true \
-	GO_YAML_REFERENCE_PARSER_LOCAL=1 \
-	GO_YAML_REFERENCE_PARSER_VERSION=v0.2.6 \
-	$(PERL) util/prepare-plugins
-
-test-reference-parser: prepare-reference-parser
-	GOWORK=$(PLUGIN-WORK) CGO_ENABLED=0 \
-	  go test ./plugin/yamlparser/reference/... \
-	  ./.cache/cli-plugins/...$(TEST-OPTS)
-	GO_YAML_TEST_REFERENCE_PARSER=1 \
-	GO_YAML_REFERENCE_PARSER_LOCAL=1 \
-	go test ./util/build-cli \
-	  -run TestConfiguredReferenceCLI$(TEST-OPTS)
-
-test-cli-build: $(GO-DEPS)
-	go test ./util/build-cli$(TEST-OPTS)
-
-test-limit: $(PERL) $(GO-DEPS)
-	cd plugin/limit && GOWORK=off go test ./...$(TEST-OPTS)
-	cd plugin/limit && GOWORK=off go mod edit -json | \
-	  $(PERL) -0777 -ne \
-	  'exit 1 unless /"Deprecated":\s*"use .*loaderlimits instead\."/'
-	@echo 'LIMIT MODULE DEPRECATION PASS'
-
-# Real v3 types are confined to a test-only module under testdata.
-test-v3-hooks: $(GO-DEPS)
-	cd internal/libyaml/testdata/v3hooks && \
-	  GOWORK=off go test ./...$(TEST-OPTS)
+define yts_pass_fail
+( result=.cache/local/tmp/yts-test-results
+  go test ./yts -count=1 -v |
+    awk '/     --- (PASS|FAIL): / {print $$2, $$3}' > $$result
+  known_count=$$(grep -c '' yts/known-failing-tests)
+  pass_count=$$(grep -c '^PASS:' $$result)
+  fail_count=$$(grep -c '^FAIL:' $$result)
+  echo "PASS: $$pass_count"
+  echo "FAIL: $$fail_count (known: $$known_count)"
+  if [[ $$RUNFAILING ]] && [[ $$pass_count -gt 0 ]]; then
+    echo "ERROR: Found passing tests among expected failures:"
+    grep '^PASS:' $$result
+    exit 1
+  fi
+  if [[ $$fail_count != "$$known_count" ]]; then
+    echo "ERROR: FAIL count differs from expected value of $$known_count"
+    exit 1
+  fi
+)
+endef
+export yts_pass_fail
