@@ -122,10 +122,7 @@ func addScalars(context Context, target *CandidateNode, lhs *CandidateNode, rhs 
 		if err != nil {
 			return err
 		}
-		sum, err := checkedInt64Arithmetic('+', lhsNum, rhsNum)
-		if err != nil {
-			return err
-		}
+		sum := lhsNum + rhsNum
 		target.Tag = lhs.Tag
 		target.Value = fmt.Sprintf(format, sum)
 	} else if (lhsTag == "!!int" || lhsTag == "!!float") && (rhsTag == "!!int" || rhsTag == "!!float") {
@@ -198,9 +195,9 @@ func addMaps(target *CandidateNode, lhsC *CandidateNode, rhsC *CandidateNode) {
 	for index := 0; index < len(rhs.Content); index = index + 2 {
 		key := rhs.Content[index]
 		value := rhs.Content[index+1]
-		log.Debugf("finding %v", key.Value)
+		log.Debug("finding %v", key.Value)
 		indexInLHS := findKeyInMap(target, key)
-		log.Debugf("indexInLhs %v", indexInLHS)
+		log.Debug("indexInLhs %v", indexInLHS)
 		if indexInLHS < 0 {
 			// not in there, append it
 			target.AddKeyValueChild(key, value)
